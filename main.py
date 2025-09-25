@@ -1,30 +1,73 @@
 import streamlit as st
 import pandas as pd
-from datetime import date
+import plotly.express as px
+import json
+import os
 
-DATA_PATH = "data/expenses.csv"
+st.set_page_config(page_title="Finance App", page_icon='💰', layout='centered')
 
-def load_data():
+category_file = "categories.json"
+
+if category_file not in st.session_state:
+    st.session_state.categories = {
+        "Uncategorized": []
+    }
+
+if os.path.exists(category_file): # checking if file exists using json
+    with open(category_file, "r") as f:
+        st.session_state.categories = json.load(f)
+
+def save_categories():
+    with open(category_file, "w") as f:
+        json.dump(st.session_state.categories, f)
+
+def load_transaction(file):
     try:
-        return pd.read_csv(DATA_PATH, parse_dates=["date"])
-    except FileNotFoundError:
-        return pd.DataFrame(columns=["date","amount","category","description","merchant","payment_method"])
+        df = pd.read_csv(file)
+        df.columns = [col.strip() for col in df.columns] # list comprehension - the column that i am gonna have in my dataframe is same but i am gonna remove the white spaces
+        df["Amount"] = df["Amount"].str.replace(",", "").astype(float)
+        df["Date"] = pd.to_datetime(df["Date"], format="%d %b %Y")
+        return df
+    except Exception as e:
+        st.error(f"Error processing file: {str(e)}")
+        return None
 
-def save_row(row):  
-    df = load_data()
-    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-    df.to_csv(DATA_PATH, index=False)
+def categorized_transactions(df):
+    df["Category"] = "Uncategorized"
 
-st.title("Personal Finance Dashboard — MVP")
-with st.form("add"):
-    d = st.date_input("Date", value=date.today())
-    amt = st.number_input("Amount", min_value=0.0, format="%.2f")
-    desc = st.text_input("Description")
-    merchant = st.text_input("Merchant")
-    category = st.selectbox("Category", ["Uncategorized","Food","Travel","Shopping","Bills"])
-    pm = st.selectbox("Payment Method", ["card","cash","upi"])
-    submitted = st.form_submit_button("Add")
-    if submitted:
-        save_row({"date": d, "amount": amt, "category": category, "description": desc, "merchant": merchant, "payment_method": pm})
-        st.success("Saved!")
-st.write(load_data().sort_values("date", ascending=False))
+    for category, keywords in st.session_state.categories.items():
+        if category == "Uncategorized" or not keywords:# it has nothing in it then
+            continue
+
+        lowered_keywords = [keyword.lower() for keyword in keywords]
+
+        for idx, row  in df.iterrows(): # iterate over each row
+            details = row["Details"].lower()
+
+def main():
+    st.title("FINANCE DASHBOARD") # the title using streamlit
+    uploaded_file = st.file_uploader("Upload your transaction CSV file", type=["csv"]) # streamlit method for the uploader with type
+
+    if uploaded_file is not None:
+        df = load_transaction(uploaded_file) # this will load the uploaded file
+
+        if df is not None:
+            debits_df = df[df["Debit/Credit"]=="Debit"].copy()
+            credits_df = df[df["Debit/Credit"]=="Credit"].copy()
+
+            tab1,tab2 = st.tabs(["Expenses (Debits)", "Payments (Credits)"])
+            with tab1:
+                new_category = st.text_input("New Category Name")
+                add_button = st.button("Add Category")
+
+                if add_button and new_category:
+                    if new_category not in st.session_state.categories:
+                        st.session_state.categories[new_category] = []
+                        save_categories()
+                        st.rerun()
+
+                st.write(debits_df)
+
+            with tab2:
+                st.write(credits_df)
+main()
